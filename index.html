@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FPL Team Battle</title>
+<style>
+:root{--bg:#f4f2f7;--card:#fff;--tx:#37003c;--line:#e3dde8;--up:#007a45;--dn:#c4003c}
+.dark{--bg:#1f0022;--card:#37003c;--tx:#fff;--line:#5a2160;--up:#00ff87;--dn:#ff6b95}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:12px}
+header{display:flex;gap:8px;align-items:center}h1{font-size:20px;margin:0;margin-inline-end:auto}
+button,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.score{display:grid;grid-template-columns:1fr auto 1fr;text-align:center;background:linear-gradient(100deg,#00ff87,#04f5ff);color:#37003c;border-radius:16px;padding:16px;margin:12px 0}
+.score b{font-size:44px;display:block}.gap{align-self:center;font-weight:700}
+.row{display:flex;justify-content:space-between;background:var(--card);border-bottom:1px solid var(--line);padding:10px 14px;transition:.3s}
+.p{color:var(--up);font-weight:700}.m{color:var(--dn);font-weight:700}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cols .row{padding:6px 8px;font-size:14px}.off{opacity:.4}
+#msg{text-align:center;padding:10px}
+</style></head><body><main>
+<header><h1 id="title"></h1><button id="lang">🌐</button><button id="mode">🌓</button><button id="sign">👤</button></header>
+<select id="pick" hidden></select><div id="msg"></div><div id="app"></div>
+</main><script>
+const HOME=2457791,FOUNDER=10130440,TC_VALUE=1;
+const CLUBS={ARS:'arsenal|أرسنال|ارسنال',AVL:'villa|فيلا',BOU:'bournemouth|بورنموث',BRE:'brentford|برينتفورد|برنتفورد',BHA:'brighton|برايتون',CHE:'chelsea|تشيلسي|تشلسي',COV:'coventry|كوفنتري',CRY:'palace|بالاس',EVE:'everton|ايفرتون|إيفرتون',FUL:'fulham|فولهام',HUL:'hull|هال',IPS:'ipswich|ابسويتش|إيبسويتش',LEE:'leeds|ليدز',LIV:'liverpool|ليفربول',MCI:'man city|manchester city|مان سيتي|مانشستر سيتي',MUN:'man u|manchester u|يونايتد مانشستر|مانشستر يونايتد|مان يونايتد',NEW:'newcastle|نيوكاسل',NFO:'forest|نوتنجهام|نوتنغهام',SUN:'sunderland|سندرلاند',TOT:'spurs|tottenham|توتنهام'};
+const T={en:{t:'Team battle',gw:'Gameweek',wait:m=>`Lineups ready in ${m} min`,left:'Still to play',none:'No players left',gap:'Gap',saved:'Your team is saved on this device',demo:'Sample data. Host the site to see real FPL data.',no:'Could not find the opponent league or fixture.',load:'Loading…'},
+ar:{t:'مواجهة الفرق',gw:'الجولة',wait:m=>`التشكيلات تجهز بعد ${m} دقيقة`,left:'بعدهم ما لعبوا',none:'ما بقى لاعبين',gap:'الفارق',saved:'انحفظ فريقك بهذا الجهاز',demo:'بيانات تجريبية. استضيف الموقع حتى تشوف البيانات الحقيقية.',no:'ما لگينا دوري الخصم أو المباراة.',load:'جاري التحميل…'}};
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let lang=get('lang','en'),dark=get('dark',true),mine=get('mine',HOME),D=null,note='';
+const $=id=>document.getElementById(id),L=()=>T[lang],esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt()};`);
+const api=async p=>{const r=await fetch('/api/fpl?path='+encodeURIComponent(p));if(!r.ok)throw Error(r.status);return r.json()};
+const clubOf=n=>Object.keys(CLUBS).find(k=>new RegExp(CLUBS[k],'i').test(n));
+
+async function load(){
+  try{
+    const boot=await api('bootstrap-static/');
+    const ev=[...boot.events].reverse().find(e=>Date.parse(e.deadline_time)<Date.now());
+    const ready=Date.parse(ev.deadline_time)+18e5;
+    if(Date.now()<ready){D=null;note=L().wait(Math.ceil((ready-Date.now())/6e4));return draw()}
+    const founder=await api(`entry/${FOUNDER}/`);
+    const leagues=founder.leagues.classic.filter(l=>l.league_type==='x'&&(l.id===HOME||clubOf(l.name)));
+    $('pick').innerHTML=leagues.map(l=>`<option value="${l.id}">${esc(l.name)}</option>`).join('');
+    $('pick').value=mine;
+    const fx=await api(`fixtures/?event=${ev.id}`),teams=boot.teams;
+    const code=mine===HOME?'CRY':clubOf(leagues.find(l=>l.id===mine)?.name||'');
+    const me=teams.find(t=>t.short_name===code);
+    const match=me&&fx.find(f=>f.team_h===me.id||f.team_a===me.id);
+    const opp=match&&teams.find(t=>t.id===(match.team_h===me.id?match.team_a:match.team_h));
+    const other=opp&&leagues.find(l=>(l.id===HOME?'CRY':clubOf(l.name))===opp.short_name);
+    if(!other){D=null;note=L().no;return draw()}
+    const live=await api(`event/${ev.id}/live/`);
+    const pts=Object.fromEntries(live.elements.map(e=>[e.id,e.stats.total_points]));
+    const team=async(id,name)=>{
+      const s=await api(`leagues-classic/${id}/standings/`);
+      const ms=s.standings.results.filter(m=>m.entry!==FOUNDER);
+      return{name,managers:await Promise.all(ms.map(async m=>{
+        const d=await api(`entry/${m.entry}/event/${ev.id}/picks/`);
+        const picks=d.picks.filter(p=>p.position<=11&&p.multiplier>0).map(p=>({id:p.element,w:p.multiplier>=2?(d.active_chip==='3xc'?TC_VALUE:2):1}));
+        return{id:m.entry,name:m.player_name,picks,hit:d.entry_history.event_transfers_cost}
+      }))}
+    };
+    const done={};teams.forEach(t=>{const g=fx.filter(f=>f.team_h===t.id||f.team_a===t.id);done[t.id]=g.length>0&&g.every(f=>f.finished_provisional)});
+    const players=Object.fromEntries(boot.elements.map(e=>[e.id,{n:e.web_name,done:done[e.team],pts:pts[e.id]||0}]));
+    D={gw:ev.id,players,sides:[await team(mine,me.name),await team(other.id,opp.name)]};note='';
+  }catch(e){D=sample();note=L().demo}
+  draw();
+}
+function sample(){
+  const n=['Haaland','Palmer','Saka','Isak','Gabriel'],players={};
+  n.forEach((x,i)=>players[i]={n:x,done:i===4,pts:[9,6,5,2,8][i]});
+  const side=(name,off)=>({name,managers:[1,2,3,4,5,6,7].map(i=>({id:off+i,name:`${name} ${i}`,hit:0,picks:[{id:0,w:i<=off/10+3?2:1},{id:1+(i+off/10)%4,w:1},{id:4,w:1}]}))});
+  return{gw:18,players,sides:[side('Crystal Palace',0),side('Bournemouth',10)]};
+}
+function draw(){
+  const t=L();document.documentElement.lang=lang;document.documentElement.dir=lang==='ar'?'rtl':'ltr';
+  document.body.className=dark?'dark':'';$('title').textContent=t.t;$('msg').textContent=note;
+  if(!D){$('app').innerHTML='';return}
+  const key='out'+D.gw,out=get(key,[]),count={},total=[0,0];
+  D.sides.forEach((s,i)=>s.managers.filter(m=>!out.includes(m.id)).forEach(m=>{
+    total[i]-=m.hit;
+    m.picks.forEach(p=>{total[i]+=D.players[p.id].pts*p.w;(count[p.id]??=[0,0])[i]+=p.w});
+  }));
+  const rows=Object.entries(count).filter(([id])=>!D.players[id].done).map(([id,c])=>[D.players[id].n,c[0]-c[1]]).sort((a,b)=>b[1]-a[1]);
+  const g=total[0]-total[1];
+  $('app').innerHTML=`<div class="score"><div>${esc(D.sides[0].name)}<b>${total[0]}</b></div><div class="gap">${t.gw} ${D.gw}<br>${t.gap} <bdi dir="ltr">${g>0?'+':''}${g}</bdi></div><div>${esc(D.sides[1].name)}<b>${total[1]}</b></div></div>
+  <h3>${t.left}</h3>${rows.map(([n,d])=>`<div class="row"><span>${esc(n)}</span><bdi dir="ltr" class="${d>0?'p':d<0?'m':''}">${d>0?'+':''}${d}</bdi></div>`).join('')||t.none}
+  <div class="cols">${D.sides.map(s=>`<div><h3>${esc(s.name)}</h3>${s.managers.map(m=>`<div class="row ${out.includes(m.id)?'off':''}"><span>${esc(m.name)}</span><button data-id="${m.id}">${out.includes(m.id)?'↺':'✕'}</button></div>`).join('')}</div>`).join('')}</div>`;
+  $('app').querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{const id=+b.dataset.id;set(key,out.includes(id)?out.filter(x=>x!==id):[...out,id]);draw()});
+}
+$('lang').onclick=()=>{lang=lang==='en'?'ar':'en';set('lang',lang);load()};
+$('mode').onclick=()=>{dark=!dark;set('dark',dark);draw()};
+$('sign').onclick=()=>{$('pick').hidden=!$('pick').hidden};
+$('pick').onchange=e=>{mine=+e.target.value;set('mine',mine);load();alert(L().saved)};
+note=L().load;draw();load();setInterval(load,3e5);
+</script></body></html>
